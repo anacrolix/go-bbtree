@@ -1,0 +1,30 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: amd64
+          - name: pure Go
+            tags: purego
+          - name: 32-bit
+            goarch: "386"
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go vet -tags "${{ matrix.tags }}" ./...
+        env:
+          GOARCH: ${{ matrix.goarch }}
+      - run: go test -tags "${{ matrix.tags }}" ./...
+        env:
+          GOARCH: ${{ matrix.goarch }}
