@@ -622,9 +622,10 @@ func (t *tree[K, V, L, I]) dropSep(in *inode[K, V, I], i int) {
 	in.n--
 }
 
-// rebalanceLeaf refills an underfull leaf from a sibling, or merges the
-// two. A move changes the separator between them, and with it a fence of
-// each, so both are refitted; a merge widens the fences of what is left.
+// rebalanceLeaf merges an underfull leaf with a sibling if the two fit in
+// one with room to spare, and otherwise evens them out. A move changes the
+// separator between them, and with it a fence of each, so both are
+// refitted; a merge widens the fences of what is left.
 func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 	d := t.height - 1
 	par, i := pa[d].n, pa[d].i
@@ -633,7 +634,7 @@ func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 		// Either way the left sibling is written to.
 		left := t.ownLeaf(par, i-1)
 		ln := int(left.n)
-		if ln > minLeaf {
+		if ln+n > mergeMax {
 			k := max((ln-n)/2, 1)
 			copy(lf.ents[k:n+k], lf.ents[:n])
 			copy(lf.ents[:k], left.ents[ln-k:ln])
@@ -652,7 +653,7 @@ func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 	} else {
 		right := t.leafOf(par.kids[1])
 		rn := int(right.n)
-		if rn > minLeaf {
+		if rn+n > mergeMax {
 			// A merge only reads the right sibling; this writes to it.
 			right = t.ownLeaf(par, 1)
 			k := max((rn-n)/2, 1)
@@ -694,7 +695,7 @@ func (t *tree[K, V, L, I]) rebalanceNode(pa *path[K, V, I], d int) {
 		if i > 0 {
 			left := t.ownNode(par, i-1)
 			ln := int(left.n)
-			if ln > minNode {
+			if ln+n+1 > mergeMax {
 				k := max((ln-n)/2, 1)
 				copy(in.seps[k:n+k], in.seps[:n])
 				copy(in.kids[k:n+k+1], in.kids[:n+1])
@@ -719,7 +720,7 @@ func (t *tree[K, V, L, I]) rebalanceNode(pa *path[K, V, I], d int) {
 		} else {
 			right := t.inodeOf(par.kids[1])
 			rn := int(right.n)
-			if rn > minNode {
+			if rn+n+1 > mergeMax {
 				right = t.ownNode(par, 1)
 				k := max((rn-n)/2, 1)
 				in.seps[n] = par.seps[0]

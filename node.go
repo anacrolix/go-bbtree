@@ -19,6 +19,12 @@ const (
 	minLeaf = leafCap / 8
 	minNode = nodeCap / 8
 
+	// An underfull node merges with a sibling when the two hold no more
+	// than this between them: three quarters of a node, so that the next
+	// inserts do not split what was just merged. Fuller pairs share their
+	// entries evenly instead.
+	mergeMax = slots * 3 / 4
+
 	// maxDepth bounds the internal levels above the leaves. With at least
 	// minNode+1 children a node, 24 levels hold more entries than fit in
 	// memory.
