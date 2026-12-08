@@ -15,11 +15,14 @@ for k, v := range m.Ascend("b") { ... }   // from a key
 
 it := m.Iter()
 for ok := it.SeekLT("pear"); ok; ok = it.Prev() { ... }
+
+snapshot := m.Clone()                     // O(1), copy-on-write
 ```
 
 `New` takes any `cmp.Ordered` key type. `NewFunc` takes a comparison function,
 and `NewInline` a comparison function plus an encoding, for keys such as
-structs. A `Map` is not safe for concurrent use.
+structs. A `Map` is not safe for concurrent use, but a map and its clones
+may each be used from a different goroutine.
 
 **Status: new and experimental.** It is tested (below) but has not been used
 in anything. The API may change.
@@ -51,6 +54,15 @@ pays.
 - **No parent or sibling pointers.** Operations that change the tree's shape,
   and iterators, keep the path they came down.
 
+One thing here is not from bbtree:
+
+- **Copy-on-write clones.** `Clone` takes constant time and shares every
+  node. Each tree and each node carries an owner mark; a clone gives both
+  trees new marks, and a tree copies any node that isn't its own on the way
+  down to a change. The first change after a clone copies one path, three
+  or four nodes; reads never check. The mark fits in padding the nodes
+  already had.
+
 ## What differs from bbtree
 
 - **Node sizes are fixed.** bbtree sizes each node kind per key and value
@@ -66,9 +78,13 @@ pays.
 - **No SIMD on arm64 yet.** bbtree has NEON; this falls back to the pure-Go
   search there. I had no arm64 machine to test assembly on.
 
+- **Underfull nodes merge when they fit.** A node that falls below an eighth
+  full merges with a sibling if the two fill no more than three quarters of
+  a node, and otherwise shares entries with it evenly.
+
 Not ported: the concurrent map, batched lookups, the allocator interface,
-hash tags in leaves, file-backed and mmap'd maps, and sets. `Clone` is a
-deep copy in bbtree and is absent here; neither has a copy-on-write clone.
+hash tags in leaves, file-backed and mmap'd maps, and sets. bbtree's `Clone`
+copies the whole tree; here it is the copy-on-write one above.
 
 ## Benchmarks
 
@@ -160,6 +176,33 @@ Reading these:
 
 Run them with `cd bench && go test -bench .`
 
+### Clones
+
+From [anacrolix/btree's benchmark suite](https://github.com/anacrolix/btree/tree/main/bench)
+with this map added (the adapter is not in that repo), same machine, lowest
+of three runs. anacrolix/btree and tidwall/btree clone lazily too; google's
+adapter in that suite copies the whole tree, so it is left out.
+
+| benchmark | n | this port | tidwall | anacrolix |
+|---|--:|--:|--:|--:|
+| clone, then one insert | 100 | 612 ns | **448 ns** | 514 ns |
+| | 1,000 | 782 ns | **457 ns** | 1.1 µs |
+| | 10,000 | 1.1 µs | **845 ns** | 2.3 µs |
+| | 100,000 | 2.1 µs | **1.9 µs** | 3.4 µs |
+| clone, then delete every key in order | 1,000 | 48 µs | **27 µs** | 35 µs |
+| | 100,000 | 8.7 ms | **4.1 ms** | 5.3 ms |
+
+A clone plus a write costs about what tidwall's does once the tree is
+large, and more on small trees, where it copies a whole 896-byte leaf to
+change one entry. Emptying a clone from the low end is about twice as slow
+as tidwall: every leaf is copied once before it is emptied, and the nodes
+along the tree's left edge, which have no lower separator to take a prefix
+from, fall back to comparing keys for dense integers.
+
+Adding clones did not measurably slow anything else: across the 45
+benchmarks above, run before and after in alternation, the geometric mean
+moved by +0.4%, well inside the run-to-run spread.
+
 ## Tests
 
 - Differential tests drive a map and a sorted slice with the same random
@@ -168,14 +211,19 @@ Run them with `cd bench && go test -bench .`
   ±0, strings (short, with long shared prefixes, with zero bytes, prefixes of
   one another), and keys with user comparisons and encodings.
 - `FuzzUint64` and `FuzzString` do the same from fuzz inputs, checking
-  invariants after every change.
+  invariants after every change, and clone as they go.
+- Clone tests keep several clones changing independently and require each
+  to hold exactly its own entries; another reads snapshots from other
+  goroutines while the original changes, under the race detector.
 - Every search routine is checked against a plain count.
 - The tests pass on amd64, with `-tags purego` (no assembly), and on 32-bit
-  x86; the CI workflow runs all three. arm64 and big-endian builds are
+  x86; the CI workflow runs all three, and the clone tests under the race
+  detector. arm64 and big-endian builds are
   vetted but have not been run.
 
-I also checked the tests by breaking the code: 18 deliberate bugs, one at a
-time. They caught 15; the other three do not change any result.
+I also checked the tests by breaking the code: 31 deliberate bugs, one at a
+time. They caught 27; the other four do not change any result in the
+states the tests can reach.
 
 ## Licence
 

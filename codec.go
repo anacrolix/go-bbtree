@@ -175,12 +175,6 @@ func (c *codec[K]) window(p *probe[K], offset int) uint64 {
 	}
 }
 
-// keyWindow is window for a key that has no probe yet.
-func (c *codec[K]) keyWindow(k *K, offset int) uint64 {
-	p := c.probe(k)
-	return c.window(&p, offset)
-}
-
 // compare orders the probe against a stored key.
 func (c *codec[K]) compare(p *probe[K], k *K) int {
 	switch c.class {
