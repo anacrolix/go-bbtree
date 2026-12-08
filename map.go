@@ -99,6 +99,21 @@ func (m *Map[K, V]) Delete(k K) (old V, removed bool) {
 	return m.t64.delete(&k)
 }
 
+// Clone returns a map with the same entries, in constant time. The two
+// share their nodes: each copies a node the first time it changes it, so
+// the first changes after a clone cost more than later ones, and neither
+// map sees the other's.
+//
+// A map and its clones may each be used from a different goroutine at the
+// same time, as long as no single map is, and Clone itself counts as a
+// change to the map it is called on.
+func (m *Map[K, V]) Clone() *Map[K, V] {
+	if m.t16 != nil {
+		return &Map[K, V]{t16: m.t16.clone()}
+	}
+	return &Map[K, V]{t64: m.t64.clone()}
+}
+
 // Clear removes every entry.
 func (m *Map[K, V]) Clear() {
 	if m.t16 != nil {

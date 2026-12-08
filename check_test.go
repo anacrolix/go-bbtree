@@ -24,7 +24,7 @@ func (t *tree[K, V, L, I]) check() error {
 	if t.spLen > maxPrefix {
 		return fmt.Errorf("shared prefix of %d bytes", t.spLen)
 	}
-	count, err := t.checkNode(t.root, t.height, nil, nil, true)
+	count, err := t.checkNode(t.root, t.height, nil, nil, true, true)
 	if err != nil {
 		return err
 	}
@@ -64,10 +64,15 @@ func (t *tree[K, V, L, I]) checkPrefix(lo, hi *K, plen uint8, what string) error
 	return nil
 }
 
-func (t *tree[K, V, L, I]) checkNode(p unsafe.Pointer, height int, lo, hi *K, root bool) (int, error) {
+// A node the tree owns must hang from one it owns, or the tree could change
+// it in place while a copy of its parent, in another tree, still shares it.
+func (t *tree[K, V, L, I]) checkNode(p unsafe.Pointer, height int, lo, hi *K, root, parentOwned bool) (int, error) {
 	if height == 0 {
 		lf := t.leafOf(p)
 		n := int(lf.n)
+		if lf.owner == t.own && !parentOwned {
+			return 0, fmt.Errorf("the tree owns a leaf but not its parent")
+		}
 		if n == 0 || n > leafCap || !root && n < minLeaf {
 			return 0, fmt.Errorf("leaf holds %d entries", n)
 		}
@@ -98,6 +103,9 @@ func (t *tree[K, V, L, I]) checkNode(p unsafe.Pointer, height int, lo, hi *K, ro
 	}
 	in := t.inodeOf(p)
 	n := int(in.n)
+	if in.owner == t.own && !parentOwned {
+		return 0, fmt.Errorf("the tree owns an internal node but not its parent")
+	}
 	if n > nodeCap || root && n < 1 || !root && n < minNode {
 		return 0, fmt.Errorf("internal node holds %d separators", n)
 	}
@@ -136,7 +144,7 @@ func (t *tree[K, V, L, I]) checkNode(p unsafe.Pointer, height int, lo, hi *K, ro
 		if in.kids[i] == nil {
 			return 0, fmt.Errorf("internal node lacks child %d of %d", i, n+1)
 		}
-		c, err := t.checkNode(in.kids[i], height-1, clo, chi, false)
+		c, err := t.checkNode(in.kids[i], height-1, clo, chi, false, in.owner == t.own)
 		if err != nil {
 			return 0, err
 		}

@@ -37,14 +37,19 @@ type tree[K, V any, L, I word] struct {
 	spShift uint
 
 	// last is the rightmost leaf while inserts keep appending to it, so
-	// that ascending inserts skip the descent; nil otherwise.
+	// that ascending inserts skip the descent; nil otherwise. It is always
+	// a leaf this tree owns.
 	last *leaf[K, V, L]
+
+	// own marks the nodes this tree may change in place. See owner.
+	own *owner
 }
 
 func newTree[K, V any, L, I word](c codec[K]) *tree[K, V, L, I] {
 	var l L
 	var i I
 	return &tree[K, V, L, I]{
+		own:       new(owner),
 		c:         c,
 		leafShift: 64 - uint(unsafe.Sizeof(l))*8,
 		nodeShift: 64 - uint(unsafe.Sizeof(i))*8,
@@ -203,6 +208,91 @@ func (t *tree[K, V, L, I]) descendPath(p *probe[K], pa *path[K, V, I]) *leaf[K, 
 	return t.leafOf(n)
 }
 
+// newLeaf and newNode make empty nodes that this tree owns.
+func (t *tree[K, V, L, I]) newLeaf() *leaf[K, V, L] {
+	return &leaf[K, V, L]{owner: t.own}
+}
+
+func (t *tree[K, V, L, I]) newNode() *inode[K, V, I] {
+	return &inode[K, V, I]{owner: t.own}
+}
+
+// ownLeaf returns the leaf that is child i of an internal node this tree
+// owns, in a form the tree may change: the leaf itself if the tree owns it,
+// else a copy put in its place. The leaf it copied is left as it was, for
+// the trees that still share it.
+func (t *tree[K, V, L, I]) ownLeaf(par *inode[K, V, I], i int) *leaf[K, V, L] {
+	lf := t.leafOf(par.kids[i])
+	if lf.owner != t.own {
+		c := *lf
+		c.owner = t.own
+		lf = &c
+		par.kids[i] = unsafe.Pointer(lf)
+	}
+	return lf
+}
+
+// ownNode is ownLeaf for a child that is an internal node. The copy shares
+// the original's children.
+func (t *tree[K, V, L, I]) ownNode(par *inode[K, V, I], i int) *inode[K, V, I] {
+	in := t.inodeOf(par.kids[i])
+	if in.owner != t.own {
+		c := *in
+		c.owner = t.own
+		in = &c
+		par.kids[i] = unsafe.Pointer(in)
+	}
+	return in
+}
+
+// ownRoot is ownNode for the root, when it is an internal node.
+func (t *tree[K, V, L, I]) ownRoot() *inode[K, V, I] {
+	in := t.inodeOf(t.root)
+	if in.owner != t.own {
+		c := *in
+		c.owner = t.own
+		in = &c
+		t.root = unsafe.Pointer(in)
+	}
+	return in
+}
+
+// ownRootLeaf is ownLeaf for the root, when it is a leaf.
+func (t *tree[K, V, L, I]) ownRootLeaf() *leaf[K, V, L] {
+	lf := t.leafOf(t.root)
+	if lf.owner != t.own {
+		c := *lf
+		c.owner = t.own
+		lf = &c
+		t.root = unsafe.Pointer(lf)
+	}
+	return lf
+}
+
+// descendOwned is descend for a change to the leaf: every node on the way,
+// and the leaf, is one the tree owns when it returns. After a clone that
+// copies one path's nodes, the first time each is reached; a tree that
+// shares nothing pays a comparison a level.
+func (t *tree[K, V, L, I]) descendOwned(p *probe[K]) *leaf[K, V, L] {
+	if t.height == 0 {
+		return t.ownRootLeaf()
+	}
+	in := t.ownRoot()
+	for d := t.height; d > 1; d-- {
+		in = t.ownNode(in, t.route(in, p))
+	}
+	return t.ownLeaf(in, t.route(in, p))
+}
+
+// clone returns a tree with this tree's entries, sharing all of its nodes.
+// Neither owns any node afterwards.
+func (t *tree[K, V, L, I]) clone() *tree[K, V, L, I] {
+	t.own, t.last = new(owner), nil
+	c := *t
+	c.own = new(owner)
+	return &c
+}
+
 // fences returns the separators on either side of the node that the first
 // depth frames of the path lead to: the greatest separator below its keys
 // and the least above them. Either is nil where no ancestor has one.
@@ -284,21 +374,29 @@ func (t *tree[K, V, L, I]) startShared(k *K) {
 // those along the borders.
 func (t *tree[K, V, L, I]) shrinkShared(n int) {
 	t.setShared(n)
+	if t.height == 0 {
+		if lf := t.ownRootLeaf(); int(lf.plen) > n {
+			t.fitLeaf(lf, uint8(n))
+		}
+		return
+	}
 	for _, right := range [2]bool{false, true} {
-		p := t.root
-		for d := t.height; d > 0; d-- {
-			in := t.inodeOf(p)
+		in := t.ownRoot()
+		for d := t.height; ; d-- {
 			if int(in.plen) > n {
 				t.fitNode(in, uint8(n))
 			}
+			i := 0
 			if right {
-				p = in.kids[in.n]
-			} else {
-				p = in.kids[0]
+				i = int(in.n)
 			}
-		}
-		if lf := t.leafOf(p); int(lf.plen) > n {
-			t.fitLeaf(lf, uint8(n))
+			if d == 1 {
+				if lf := t.ownLeaf(in, i); int(lf.plen) > n {
+					t.fitLeaf(lf, uint8(n))
+				}
+				break
+			}
+			in = t.ownNode(in, i)
 		}
 	}
 }
@@ -306,7 +404,7 @@ func (t *tree[K, V, L, I]) shrinkShared(n int) {
 func (t *tree[K, V, L, I]) set(k *K, v V) (old V, replaced bool) {
 	if t.root == nil {
 		t.startShared(k)
-		lf := new(leaf[K, V, L])
+		lf := t.newLeaf()
 		lf.n = 1
 		lf.ents[0] = entry[K, V]{*k, v}
 		t.fitLeaf(lf, uint8(t.spLen))
@@ -333,7 +431,7 @@ func (t *tree[K, V, L, I]) set(k *K, v V) (old V, replaced bool) {
 		n, _ := t.sharedWith(&p)
 		t.shrinkShared(n)
 	}
-	lf := t.descend(&p)
+	lf := t.descendOwned(&p)
 	pos, found := t.find(lf, &p)
 	if found {
 		old = lf.ents[pos].v
@@ -363,7 +461,7 @@ func (t *tree[K, V, L, I]) splitLeaf(pa *path[K, V, I], lf *leaf[K, V, L], pos i
 	// right border leaves the left leaf nearly full: ascending inserts then
 	// fill their leaves instead of halving them.
 	nl := (leafCap + 1) / 2
-	right := new(leaf[K, V, L])
+	right := t.newLeaf()
 	t.last = nil
 	if pos == leafCap && hi == nil {
 		nl = leafCap + 1 - minLeaf
@@ -440,7 +538,7 @@ func (t *tree[K, V, L, I]) insertUp(pa *path[K, V, I], d int, key K, child unsaf
 		if i == nodeCap && hi == nil {
 			m = nodeCap - minNode
 		}
-		right := new(inode[K, V, I])
+		right := t.newNode()
 		clear(in.seps[:])
 		clear(in.kids[:])
 		copy(in.seps[:], seps[:m])
@@ -453,7 +551,7 @@ func (t *tree[K, V, L, I]) insertUp(pa *path[K, V, I], d int, key K, child unsaf
 		t.fitNode(right, t.prefixFor(&key, hi))
 		child = unsafe.Pointer(right)
 	}
-	root := new(inode[K, V, I])
+	root := t.newNode()
 	root.n = 1
 	root.seps[0] = key
 	root.kids[0], root.kids[1] = t.root, child
@@ -474,6 +572,11 @@ func (t *tree[K, V, L, I]) delete(k *K) (old V, removed bool) {
 	pos, found := t.find(lf, &p)
 	if !found {
 		return old, false
+	}
+	if lf.owner != t.own {
+		// Only now that there is something to remove: a miss copies
+		// nothing. The copy has the key where the original does.
+		lf = t.descendOwned(&p)
 	}
 	old = lf.ents[pos].v
 	last := int(lf.n) - 1
@@ -527,7 +630,8 @@ func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 	par, i := pa[d].n, pa[d].i
 	n := int(lf.n)
 	if i > 0 {
-		left := t.leafOf(par.kids[i-1])
+		// Either way the left sibling is written to.
+		left := t.ownLeaf(par, i-1)
 		ln := int(left.n)
 		if ln > minLeaf {
 			k := max((ln-n)/2, 1)
@@ -549,6 +653,8 @@ func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 		right := t.leafOf(par.kids[1])
 		rn := int(right.n)
 		if rn > minLeaf {
+			// A merge only reads the right sibling; this writes to it.
+			right = t.ownLeaf(par, 1)
 			k := max((rn-n)/2, 1)
 			copy(lf.ents[n:], right.ents[:k])
 			copy(right.ents[:rn-k], right.ents[k:rn])
@@ -586,7 +692,7 @@ func (t *tree[K, V, L, I]) rebalanceNode(pa *path[K, V, I], d int) {
 		}
 		par, i := pa[d-1].n, pa[d-1].i
 		if i > 0 {
-			left := t.inodeOf(par.kids[i-1])
+			left := t.ownNode(par, i-1)
 			ln := int(left.n)
 			if ln > minNode {
 				k := max((ln-n)/2, 1)
@@ -614,6 +720,7 @@ func (t *tree[K, V, L, I]) rebalanceNode(pa *path[K, V, I], d int) {
 			right := t.inodeOf(par.kids[1])
 			rn := int(right.n)
 			if rn > minNode {
+				right = t.ownNode(par, 1)
 				k := max((rn-n)/2, 1)
 				in.seps[n] = par.seps[0]
 				copy(in.seps[n+1:], right.seps[:k-1])

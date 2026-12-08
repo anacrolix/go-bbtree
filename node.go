@@ -31,6 +31,15 @@ type word interface {
 	~uint16 | ~uint32 | ~uint64
 }
 
+// owner marks the nodes one tree may change. A tree has an owner and so
+// does every node, the owner of the tree that made it. Cloning a tree gives
+// the tree and its clone new owners, so that every node they then share
+// belongs to neither: a tree copies such a node before it changes it, and
+// the copy is its own.
+//
+// It has a size so that every owner has an address of its own.
+type owner struct{ _ byte }
+
 type entry[K, V any] struct {
 	k K
 	v V
@@ -45,10 +54,11 @@ type entry[K, V any] struct {
 // does every key a search can bring here. Slots past n hold the largest
 // word.
 type leaf[K, V any, W word] struct {
-	n    uint16
-	plen uint8
-	inl  [leafCap]W
-	ents [leafCap]entry[K, V]
+	owner *owner
+	n     uint16
+	plen  uint8
+	inl   [leafCap]W
+	ents  [leafCap]entry[K, V]
 }
 
 // inode is an internal node: n separators and n+1 children. Separator i is
@@ -60,11 +70,12 @@ type leaf[K, V any, W word] struct {
 // its internal nodes altogether, as the heads of leaves; the port keeps
 // them here, after everything a search normally reads.
 type inode[K, V any, W word] struct {
-	n    uint16
-	plen uint8
-	inl  [nodeCap]W
-	kids [nodeCap + 1]unsafe.Pointer
-	seps [nodeCap]K
+	owner *owner
+	n     uint16
+	plen  uint8
+	inl   [nodeCap]W
+	kids  [nodeCap + 1]unsafe.Pointer
+	seps  [nodeCap]K
 }
 
 // less is 1 if x < w and 0 otherwise, without a branch: the subtraction
