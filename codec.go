@@ -53,8 +53,8 @@ type codec[K any] struct {
 	// the key itself with flip's bits flipped.
 	plain bool
 	flip  uint64
-	cmp   func(a, b K) int
-	win   func(k K, offset int) uint64
+	cmp   func(a, b *K) int
+	win   func(k *K, offset int) uint64
 }
 
 // probe is a key being searched for, with what the codec precomputes of it.
@@ -171,7 +171,7 @@ func (c *codec[K]) window(p *probe[K], offset int) uint64 {
 		if c.win == nil {
 			return 0
 		}
-		return c.win(*p.k, offset)
+		return c.win(p.k, offset)
 	}
 }
 
@@ -183,7 +183,7 @@ func (c *codec[K]) compare(p *probe[K], k *K) int {
 	case classString:
 		return cmp.Compare(*(*string)(unsafe.Pointer(p.k)), *(*string)(unsafe.Pointer(k)))
 	default:
-		return c.cmp(*p.k, *k)
+		return c.cmp(p.k, k)
 	}
 }
 

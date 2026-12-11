@@ -347,30 +347,32 @@ func genPair(r *rand.Rand) pair {
 	return pair{uint32(r.Intn(50)) << uint(8*r.Intn(4)), uint32(r.Intn(3000))}
 }
 
+func comparePairPtr(x, y *pair) int { return comparePair(*x, *y) }
+
 func TestFunc(t *testing.T) {
-	differential(t, NewFunc[pair, int](comparePair), comparePair, genPair, steps)
+	differential(t, NewFunc[pair, int](comparePairPtr), comparePair, genPair, steps)
 }
 
 func TestInline(t *testing.T) {
-	window := func(k pair, offset int) uint64 {
+	window := func(k *pair, offset int) uint64 {
 		if offset >= 8 {
 			return 0
 		}
 		return (uint64(k.a)<<32 | uint64(k.b)) << (8 * uint(offset))
 	}
-	differential(t, NewInline[pair, int](comparePair, window), comparePair, genPair, steps)
+	differential(t, NewInline[pair, int](comparePairPtr, window), comparePair, genPair, steps)
 }
 
 // An encoding coarser than the order: keys with equal encodings must still
 // be told apart by compare.
 func TestInlineCoarse(t *testing.T) {
-	window := func(k pair, offset int) uint64 {
+	window := func(k *pair, offset int) uint64 {
 		if offset >= 4 {
 			return 0
 		}
 		return uint64(k.a) << 32 << (8 * uint(offset))
 	}
-	differential(t, NewInline[pair, int](comparePair, window), comparePair, genPair, steps)
+	differential(t, NewInline[pair, int](comparePairPtr, window), comparePair, genPair, steps)
 }
 
 func TestOrderedInserts(t *testing.T) {

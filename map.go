@@ -37,10 +37,13 @@ func New[K cmp.Ordered, V any]() *Map[K, V] {
 }
 
 // NewFunc returns an empty map whose keys are ordered by compare, which
-// must return a negative number, zero or a positive number as a sorts
-// before, with or after b. Such a map has no inline keys: every search
+// must return a negative number, zero or a positive number as *a sorts
+// before, with or after *b. Such a map has no inline keys: every search
 // compares keys with compare. See NewInline.
-func NewFunc[K, V any](compare func(a, b K) int) *Map[K, V] {
+//
+// compare takes pointers so that large keys, such as structs, aren't copied
+// for each comparison. It must not keep them or change the keys.
+func NewFunc[K, V any](compare func(a, b *K) int) *Map[K, V] {
 	return &Map[K, V]{t16: newTree[K, V, uint16, uint16](codec[K]{class: classFunc, cmp: compare})}
 }
 
@@ -48,15 +51,15 @@ func NewFunc[K, V any](compare func(a, b K) int) *Map[K, V] {
 // have inline keys taken from window.
 //
 // window(k, offset) must return bytes offset..offset+8, big-endian, of an
-// encoding of k: a string of bytes, zero past its end, such that whenever
+// encoding of *k: a string of bytes, zero past its end, such that whenever
 // the encodings of two keys differ, they order as compare orders the keys.
 // Keys with equal encodings are ordered by compare alone. For a key that is
 // two uint32 fields compared in turn, the encoding is the eight bytes of
 // both, big-endian.
 //
 // A window function that breaks this contract makes the map give wrong
-// answers or panic.
-func NewInline[K, V any](compare func(a, b K) int, window func(k K, offset int) uint64) *Map[K, V] {
+// answers or panic. Like compare, window must not keep k or change it.
+func NewInline[K, V any](compare func(a, b *K) int, window func(k *K, offset int) uint64) *Map[K, V] {
 	return &Map[K, V]{t64: newTree[K, V, uint64, uint32](codec[K]{class: classFunc, cmp: compare, win: window})}
 }
 

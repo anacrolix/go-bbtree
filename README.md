@@ -21,7 +21,8 @@ snapshot := m.Clone()                     // O(1), copy-on-write
 
 `New` takes any `cmp.Ordered` key type. `NewFunc` takes a comparison function,
 and `NewInline` a comparison function plus an encoding, for keys such as
-structs. A `Map` is not safe for concurrent use, but a map and its clones
+structs. Both functions take keys by pointer, so a large key isn't copied
+for every comparison. A `Map` is not safe for concurrent use, but a map and its clones
 may each be used from a different goroutine.
 
 **Status: new and experimental.** It is tested (below) but has not been used
