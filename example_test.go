@@ -61,13 +61,13 @@ func ExampleIter() {
 func ExampleNewInline() {
 	type orderKey struct{ customer, order uint32 }
 
-	compare := func(a, b orderKey) int {
+	compare := func(a, b *orderKey) int {
 		if c := cmp.Compare(a.customer, b.customer); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.order, b.order)
 	}
-	window := func(k orderKey, offset int) uint64 {
+	window := func(k *orderKey, offset int) uint64 {
 		if offset >= 8 {
 			return 0
 		}
