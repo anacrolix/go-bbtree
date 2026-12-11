@@ -171,7 +171,7 @@ func (c *codec[K]) window(p *probe[K], offset int) uint64 {
 		if c.win == nil {
 			return 0
 		}
-		return c.win(p.k, offset)
+		return c.win(noescape(p.k), offset)
 	}
 }
 
@@ -183,7 +183,7 @@ func (c *codec[K]) compare(p *probe[K], k *K) int {
 	case classString:
 		return cmp.Compare(*(*string)(unsafe.Pointer(p.k)), *(*string)(unsafe.Pointer(k)))
 	default:
-		return c.cmp(p.k, k)
+		return c.cmp(noescape(p.k), noescape(k))
 	}
 }
 
@@ -211,4 +211,16 @@ func stringWindow(s string, offset int) uint64 {
 		w |= uint64(s[i]) << (56 - 8*uint(i-offset))
 	}
 	return w
+}
+
+// noescape hides a pointer from escape analysis, as the runtime's noescape
+// does. The compare and window functions of NewFunc and NewInline are
+// called through function values, so without it the compiler must assume
+// they keep the keys passed to them, and moves to the heap every key that
+// Get, Set or Delete is given. They are documented not to keep them.
+//
+//go:nosplit
+func noescape[T any](p *T) *T {
+	x := uintptr(unsafe.Pointer(p))
+	return *(**T)(unsafe.Pointer(&x))
 }
