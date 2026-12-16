@@ -108,13 +108,17 @@ func impls[K cmp.Ordered]() []impl[K] {
 var sizes = []int{1_000, 100_000, 1_000_000}
 
 func run[K cmp.Ordered](b *testing.B, kind string, keysFor func(n int) (random, sorted []K)) {
+	runImpls(b, kind, sizes, impls[K](), keysFor)
+}
+
+func runImpls[K cmp.Ordered](b *testing.B, kind string, sizes []int, impls []impl[K], keysFor func(n int) (random, sorted []K)) {
 	for _, n := range sizes {
 		random, sorted := keysFor(n)
 		// Lookups in an order of their own, so that a get does not follow
 		// the insert of the same key.
 		probes := append([]K(nil), random...)
 		rand.New(rand.NewSource(2)).Shuffle(len(probes), func(i, j int) { probes[i], probes[j] = probes[j], probes[i] })
-		for _, im := range impls[K]() {
+		for _, im := range impls {
 			name := func(op string) string { return fmt.Sprintf("%s/%s/n=%d/%s", kind, op, n, im.name) }
 			full := im.new()
 			for i, k := range random {

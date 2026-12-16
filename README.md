@@ -27,6 +27,10 @@ may each be used from a different goroutine.
 **Status: new and experimental.** It is tested (below) but has not been used
 in anything. The API may change.
 
+The [fcbtree](fcbtree) package is a different tree for a different job:
+byte-string keys, front coded, for composite keys marshalled so that their
+bytes sort as the keys do.
+
 ## How it works
 
 These are bbtree's ideas; its
