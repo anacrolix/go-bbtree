@@ -545,6 +545,43 @@ func TestAppendShortcut(t *testing.T) {
 		}
 		verify(t, m, want)
 	})
+	t.Run("deletes elsewhere", func(t *testing.T) {
+		m, want := New[int, int](), map[int]int{}
+		next := fill(t, m, want, leafCap-5)
+		// A sliding window: each append is followed by a delete at the
+		// other end, which must not cost the appends their shortcut.
+		for i := 0; i < 300; i++ {
+			m.Set(next+2*i, i)
+			want[next+2*i] = i
+			m.Delete(2 * i)
+			delete(want, 2*i)
+			if m.t16.last == nil {
+				t.Fatalf("step %d: a delete in another leaf dropped the remembered leaf", i)
+			}
+		}
+		verify(t, m, want)
+	})
+	t.Run("merged into its left neighbour", func(t *testing.T) {
+		// Two leaves, the right one remembered. Deletes from the left one
+		// make it take the right one in, and the root collapses.
+		m, want := New[int, int](), map[int]int{}
+		for i := range leafCap + 1 {
+			m.Set(i, i)
+			want[i] = i
+		}
+		for i := range leafCap + 1 - 2*minLeaf + 1 {
+			m.Delete(i)
+			delete(want, i)
+		}
+		if m.t16.last == nil {
+			t.Fatal("the merge dropped the remembered leaf")
+		}
+		for i := leafCap + 1; i < leafCap+300; i++ {
+			m.Set(i, i)
+			want[i] = i
+		}
+		verify(t, m, want)
+	})
 	t.Run("past the shared prefix", func(t *testing.T) {
 		m, want := New[int, int](), map[int]int{}
 		next := fill(t, m, want, leafCap-5)

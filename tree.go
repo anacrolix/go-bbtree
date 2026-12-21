@@ -586,10 +586,9 @@ func (t *tree[K, V, L, I]) delete(k *K) (old V, removed bool) {
 	lf.ents[last] = entry[K, V]{}
 	lf.n--
 	t.length--
-	t.last = nil
 	if t.height == 0 {
 		if lf.n == 0 {
-			t.root = nil
+			t.root, t.last = nil, nil
 		}
 		return old, true
 	}
@@ -647,6 +646,9 @@ func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 		}
 		copy(left.ents[ln:], lf.ents[:n])
 		left.n = uint16(ln + n)
+		if t.last == lf {
+			t.last = left
+		}
 		t.dropSep(par, i-1)
 		pa[d].i = i - 1
 		t.refitLeaf(pa, left, i-1)
@@ -668,6 +670,9 @@ func (t *tree[K, V, L, I]) rebalanceLeaf(pa *path[K, V, I], lf *leaf[K, V, L]) {
 		}
 		copy(lf.ents[n:], right.ents[:rn])
 		lf.n = uint16(n + rn)
+		if t.last == right {
+			t.last = lf
+		}
 		t.dropSep(par, 0)
 		t.refitLeaf(pa, lf, 0)
 	}

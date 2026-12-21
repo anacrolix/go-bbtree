@@ -54,3 +54,20 @@ func BenchmarkSet(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkQueue keeps n keys in a sliding window: each step appends a key
+// and deletes the oldest.
+func BenchmarkQueue(b *testing.B) {
+	for _, n := range []int{1_000, 100_000, 1_000_000} {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			m := New[uint64, int]()
+			for i := range n {
+				m.Set(uint64(i), i)
+			}
+			for i := 0; b.Loop(); i++ {
+				m.Set(uint64(n+i), i)
+				m.Delete(uint64(i))
+			}
+		})
+	}
+}

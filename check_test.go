@@ -31,6 +31,19 @@ func (t *tree[K, V, L, I]) check() error {
 	if count != t.length {
 		return fmt.Errorf("tree holds %d entries, length says %d", count, t.length)
 	}
+	if t.last != nil {
+		p := t.root
+		for d := t.height; d > 0; d-- {
+			in := t.inodeOf(p)
+			p = in.kids[in.n]
+		}
+		if t.leafOf(p) != t.last {
+			return fmt.Errorf("the remembered last leaf is not the rightmost leaf")
+		}
+		if t.last.owner != t.own {
+			return fmt.Errorf("the remembered last leaf is not the tree's own")
+		}
+	}
 	return nil
 }
 
