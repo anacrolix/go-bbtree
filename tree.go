@@ -43,6 +43,10 @@ type tree[K, V any, L, I word] struct {
 
 	// own marks the nodes this tree may change in place. See owner.
 	own *owner
+
+	// noInline is set when the codec gives no inline keys: every inline key
+	// is zero, and searches only compare keys.
+	noInline bool
 }
 
 func newTree[K, V any, L, I word](c codec[K]) *tree[K, V, L, I] {
@@ -51,6 +55,7 @@ func newTree[K, V any, L, I word](c codec[K]) *tree[K, V, L, I] {
 	return &tree[K, V, L, I]{
 		own:       new(owner),
 		c:         c,
+		noInline:  c.class == classFunc && c.win == nil,
 		leafShift: 64 - uint(unsafe.Sizeof(l))*8,
 		nodeShift: 64 - uint(unsafe.Sizeof(i))*8,
 	}
@@ -125,13 +130,16 @@ func (t *tree[K, V, L, I]) sharedWith(p *probe[K]) (n int, order int) {
 // The probe must share the leaf's prefix, as every key routed to it does.
 func (t *tree[K, V, L, I]) find(lf *leaf[K, V, L], p *probe[K]) (pos int, found bool) {
 	n := int(lf.n)
-	w := t.leafInline(p, lf.plen)
-	lo := search(&lf.inl, w)
-	if lo == n || lf.inl[lo] != w {
-		return lo, false
+	lo, hi := 0, n
+	if !t.noInline {
+		w := t.leafInline(p, lf.plen)
+		lo = search(&lf.inl, w)
+		if lo == n || lf.inl[lo] != w {
+			return lo, false
+		}
+		// Inline keys tie: only now read keys.
+		hi = runEnd(lf.inl[:], lo, n, w)
 	}
-	// Inline keys tie: only now read keys.
-	hi := runEnd(lf.inl[:], lo, n, w)
 	for lo < hi {
 		m := int(uint(lo+hi) >> 1)
 		c := t.c.compare(p, &lf.ents[m].k)
@@ -151,12 +159,15 @@ func (t *tree[K, V, L, I]) find(lf *leaf[K, V, L], p *probe[K]) (pos int, found 
 // the number of separators no greater than it.
 func (t *tree[K, V, L, I]) route(in *inode[K, V, I], p *probe[K]) int {
 	n := int(in.n)
-	w := t.nodeInline(p, in.plen)
-	lo := search(&in.inl, w)
-	if lo == n || in.inl[lo] != w {
-		return lo
+	lo, hi := 0, n
+	if !t.noInline {
+		w := t.nodeInline(p, in.plen)
+		lo = search(&in.inl, w)
+		if lo == n || in.inl[lo] != w {
+			return lo
+		}
+		hi = runEnd(in.inl[:], lo, n, w)
 	}
-	hi := runEnd(in.inl[:], lo, n, w)
 	for lo < hi {
 		m := int(uint(lo+hi) >> 1)
 		if t.c.compare(p, &in.seps[m]) >= 0 {
@@ -362,6 +373,10 @@ func (t *tree[K, V, L, I]) refitNode(pa *path[K, V, I], in *inode[K, V, I], dept
 
 // startShared makes the first key's encoding the shared prefix.
 func (t *tree[K, V, L, I]) startShared(k *K) {
+	if t.noInline {
+		// Every encoding is empty: there is nothing to share.
+		return
+	}
 	p := t.c.probe(k)
 	for i := range t.sp {
 		t.sp[i] = t.c.window(&p, i*8)
